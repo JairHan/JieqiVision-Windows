@@ -26,8 +26,12 @@ paths are resolved from the repository root.
 .PARAMETER RefreshDeps
 Run pip install and npm ci even when the dependency manifests have not changed.
 
+.PARAMETER RebuildEngines
+Recompile all five source engines and redeploy the two prebuilt engines and
+their weights. The capture reader still uses its own cache.
+
 .PARAMETER Clean
-Remove compiled outputs and previous packages before building. Downloaded assets,
+Remove compiled outputs, build fingerprints and previous packages. Downloaded assets,
 virtual environments and node_modules are kept.
 
 .PARAMETER SkipTests
@@ -51,7 +55,8 @@ param(
     [ValidateRange(0, 64)]
     [int]$Jobs = 0,
     [string]$DistPath = 'vendor\dist\studio',
-    [string]$InstallerOutput = 'vendor\dist\installer'
+    [string]$InstallerOutput = 'vendor\dist\installer',
+    [switch]$RebuildEngines
 )
 
 Set-StrictMode -Version 2.0
@@ -448,6 +453,7 @@ function Remove-BuildOutputs {
     $relativePaths = @(
         'gui\dist',
         'vendor\www',
+        'vendor\.build-cache',
         'vendor\engines',
         'vendor\dist\studio\QiMou',
         'vendor\dist\installer',
@@ -591,7 +597,9 @@ try {
         'gui\package-lock.json',
         'windows\requirements.txt',
         'windows\build.cmd',
+        'windows\build_cache.py',
         'windows\build_engines.py',
+        'windows\test_build_cache.py',
         'windows\test_windows.py',
         'start-windows.cmd',
         'res\icon.ico',
@@ -723,11 +731,13 @@ try {
         Set-Content -LiteralPath $nodeStamp -Value $npmHash -Encoding ASCII
     }
 
+    [string[]]$engineArgs = @()
+    if ($RebuildEngines) { $engineArgs += '--force' }
     Write-Stage 'Build Windows host and capture reader'
-    Invoke-Native -FilePath (Join-Path $Root 'windows\build.cmd') -ArgumentList @() -Activity 'Compile PikaJieQi.exe and reader.dll with MSVC' -Hint 'Open a Developer Command Prompt if you need the full compiler diagnostics, or inspect the messages above.'
+    Invoke-Native -FilePath (Join-Path $Root 'windows\build.cmd') -ArgumentList $engineArgs -Activity 'Check or build PikaJieQi.exe and reader.dll with MSVC' -Hint 'Open a Developer Command Prompt if you need the full compiler diagnostics, or inspect the messages above.'
 
     Write-Stage 'Build chess engines'
-    Invoke-Native -FilePath $python -ArgumentList @('-X', 'utf8', (Join-Path $Root 'windows\build_engines.py')) -Activity 'Build engines and unpack pinned Windows releases' -Hint 'The failing engine log is in vendor\<Engine>.log.'
+    Invoke-Native -FilePath $python -ArgumentList (@('-X', 'utf8', (Join-Path $Root 'windows\build_engines.py')) + $engineArgs) -Activity 'Check or build engines and unpack pinned Windows releases' -Hint 'The failing engine log is in vendor\<Engine>.log.'
 
     Write-Stage 'Build Studio web interface'
     $www = Join-Path $Root 'vendor\www'
@@ -743,6 +753,7 @@ try {
 
     if (!$SkipTests) {
         Write-Stage 'Run automated tests'
+        Invoke-Native -FilePath $python -ArgumentList @('-X', 'utf8', (Join-Path $Root 'windows\test_build_cache.py')) -Activity 'Run incremental build tests'
         Invoke-Native -FilePath $python -ArgumentList @('-X', 'utf8', (Join-Path $Root 'windows\test_windows.py')) -Activity 'Run Windows Python tests'
 
         $testFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'gui\tests') -File -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName })

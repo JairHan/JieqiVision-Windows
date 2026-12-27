@@ -175,6 +175,7 @@ Windows 版由 WebView2 承载 Studio 双棋界面，用 Win32 采集单个窗�
 - **准备编译环境**　需要 Windows 10 / 11 x64、Python 3.14 x64（含 `py` 启动器或已加入 `PATH` 的 `python.exe`），以及 Visual Studio 2022 或更新版本的「使用 C++ 的桌面开发」工作负载和 Windows SDK。构建脚本会在 `vendor\toolchain` 下准备固定版本的 Node.js，并在需要时下载 npm。如需指定其他 Node.js 22.12+，可设置环境变量 `JIEQI_NODE` 指向 `node.exe`。
 - **一键完整构建**　双击仓库根目录的 `build-windows.cmd`，或直接运行 `build-windows.ps1`。默认检查环境、校验资源、安装依赖、编译宿主、采集 DLL 和引擎、构建前端并运行测试。随后用同一份构建结果生成便携目录，通过 WebView2 检查后制作便携 ZIP 和安装包。首次构建需要联网，之后复用 `vendor` 中的缓存。
 - **快速本地测试**　只需要源码版时，运行 `.\build-windows.cmd -SourceOnly`，再双击 `start-windows.cmd`。启动脚本发现缺少必要文件时也只补建源码版。
+- **增量构建**　默认按引擎和识别 DLL 分别校验源码、头文件、工具链、编译参数和产物的 SHA-256 指纹。首次使用会构建并写入 `vendor\.build-cache`；之后只重建发生变化或产物缺失、损坏的目标。上游引擎包和外部权重按需解压或复制。只改前端、Python 代码或 `-Jobs` 并不会触发重新编译；测试与打包仍按所选参数执行。
 
 | 用途 | 构建产物 |
 | --- | --- |
@@ -197,7 +198,8 @@ ZIP 和安装包旁各有同名 `.sha256` 校验文件。首次完整构建会�
 | `-Installer` | 显式选择完整构建，与不传参数相同 |
 | `-InstallerOutput DIR` | 指定 `setup.exe` 输出目录，默认 `vendor\dist\installer` |
 | `-RefreshDeps` | 忽略依赖清单缓存，强制重新运行 `pip install` 和 `npm ci` |
-| `-Clean` | 清理当前项目的编译产物、默认便携包和默认安装包，保留下载缓存和虚拟环境 |
+| `-RebuildEngines` | 强制重新编译 5 个源码引擎、重新提取 2 个预编译引擎并更新权重；识别 DLL 仍按需编译 |
+| `-Clean` | 清理编译产物及其指纹、默认便携包和默认安装包后重建，保留下载缓存和虚拟环境 |
 | `-Jobs N` | 指定并行编译数；`0`（默认）自动使用本机全部逻辑处理器，最多 64 个任务 |
 | `-DistPath DIR` | 指定打包输出目录 |
 
