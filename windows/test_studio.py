@@ -38,19 +38,25 @@ def check(host):
                        b.right <= innerWidth + 1 && document.querySelectorAll('.mode-switch button').length === 2
             })()"""), js("document.body.innerText.slice(0,350)")
         assert host.engine.proc is None
+        previous_variant = None
         for model, (variant, _) in PROFILES.items():
-            i = int(variant == "xiangqi")
-            w.run_js(f"document.querySelectorAll('.mode-switch button')[{i}].click()")
-            time.sleep(.25)
+            first_analysis = variant != previous_variant
+            if first_analysis:
+                i = int(variant == "xiangqi")
+                button = f"document.querySelectorAll('.mode-switch button')[{i}]"
+                w.run_js(f"{button}.click()")
+                wait(lambda: js(f"{button}.classList.contains('on')") and host.engine.proc is None)
             w.run_js(f"""(() => {{
               const el = document.querySelector('.engine-chooser select')
               el.value = '{model}'
               el.dispatchEvent(new Event('change', {{bubbles:true}}))
             }})()""")
-            # 选模型仅更新偏好。切换棋种会恢复待命，必须显式请求首次分析。
-            if not host.engine.proc:
+            # 首次进入棋种时手动分析；同棋种换引擎会自动续算。
+            # 换进程期间 proc 会短暂为空，此时再触发开关会取消搜索。
+            if first_analysis:
                 w.run_js("window.onStudyAction(5)")
             wait(lambda: host.engine.profile and host.engine.profile.model == model and host.moves.best and js("!!document.querySelector('.play-one')"))
+            previous_variant = variant
             print(model, host.moves.best, host.moves.fen, flush=True)
         w.run_js("""(() => {
         const svg=document.querySelector('.study-board').cloneNode(true)
