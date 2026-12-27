@@ -32,6 +32,7 @@ def check(host):
         return json.loads(w.evaluate_js("""(() => JSON.stringify({
           arrows: document.querySelectorAll('.study-board path[marker-end]').length,
           rows: document.querySelectorAll('.variations .variation').length,
+          meter: document.querySelector('.meter div').style.height,
           running: !!document.querySelector('.pane .actions .mdi-stop-circle-outline'),
           metrics: [...document.querySelectorAll('.metrics b')].map(el => el.innerText.trim())
         }))()"""))
@@ -148,6 +149,23 @@ def check(host):
         wait(lambda: not board_state()["running"] and board_state()["arrows"] >= 1 and board_state()["rows"] >= 1)
         assert prefs()["analyzeOpponent"] is False
         print("Own turn still analyzed after opponent reply:", sent[-1], flush=True)
+
+        # 不分析对手时，两次评分之间隔着两手。切换悬浮棋盘也不能丢掉上次的条高。
+        meter = board_state()["meter"]
+        play_move(1, 9, 2, 7)  # b0c2
+        wait(lambda: w.evaluate_js("document.body.innerText.includes('等待我方走棋')"))
+        assert board_state()["meter"] == meter
+        w.run_js("window.onStudyAction(7)")
+        wait(lambda: w.evaluate_js("!!document.querySelector('.floating .meter')"))
+        assert board_state()["meter"] == meter
+        w.run_js("window.onStudyAction(7)")
+        wait(lambda: w.evaluate_js("!!document.querySelector('.workspace .meter')"))
+        play_move(1, 0, 2, 2)  # b9c7
+        wait(lambda: board_state()["running"])
+        thinking = board_state()
+        assert thinking["meter"] == meter and not thinking["rows"] and not thinking["arrows"], thinking
+        wait(lambda: not board_state()["running"])
+        print("Meter held across opponent and search:", meter, "->", board_state()["meter"], flush=True)
 
         frame = host.scan(fixture(), REGION)
         w.run_js("window.onScanStatus({state:'image',label:'test',session:1})")

@@ -298,12 +298,23 @@ export function useStudio() {
     }
     return current.value.score?.model === e.model ? current.value.score : null
   })
-  // 等待应手或预测时只在分数条延续最近实盘估值，并明确标成上手。主推荐不会借用历史结果。
+  // 只有局势条可以沿用历史评分，不能把旧着法当作当前推荐。
   const meterScore = computed(() => {
     if (s.editing || s.training || s.preview || s.review) return null
     if (evalOf.value) return { ...evalOf.value, previous: false }
     const at = current.value
     if (at.score?.model === e.model) return { ...at.score, previous: false }
+    if (windows) {
+      // 默认不算对手回合，下一轮出分前可能已走了两步。只沿当前分支的连续着法回溯，
+      // 遇到改局、缺步或不同引擎的评分就停止。
+      let node = at
+      while (!node.score && node.move && node.parent >= 0)
+        node = s.doc.nodes[node.parent]
+      const prior = node.score
+      return prior?.model === e.model
+        ? { cp: prior.cp, mate: prior.mate, previous: true }
+        : null
+    }
     if (
       link.ui.mode &&
       at.parent >= 0 &&

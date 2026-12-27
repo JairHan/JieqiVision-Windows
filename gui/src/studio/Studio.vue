@@ -27,6 +27,7 @@ const {
   current,
   variant,
   evalOf: score,
+  meterScore,
   link,
   e,
   result,
@@ -52,12 +53,6 @@ const players = computed(() =>
   s.flipped ? ['red', 'black'] : ['black', 'red'],
 )
 // 色条沿红黑座位排列，数字取我方视角。两者分别计算，避免重复翻转。
-// 重算同一局时，色条保留上一次已完成的评估。数字、主线和箭头只采用本次正式结果。
-const meterScore = computed(
-  () =>
-    score.value ||
-    (current.value.score?.model === e.model ? current.value.score : null),
-)
 const value = computed(() =>
   meterScore.value
     ? Math.round(50 + 47 * Math.tanh(meterScore.value.cp / 620))
@@ -70,6 +65,12 @@ const desc = computed(() =>
       ? '计算中'
       : '暂无评分',
 )
+const meterTitle = computed(() => {
+  const text = meterScore.value?.previous
+    ? '上次评估 ' + scoreText(meterScore.value)
+    : desc.value
+  return `我方得分（${team(mySide.value)}） ${text}`
+})
 const suggestion = computed(() => {
   const m =
     e.fen === current.value.fen
@@ -170,7 +171,11 @@ onUnmounted(() => document.removeEventListener('pointerdown', outside))
           ><b :class="scoreTone(score)" title="我方得分">{{ desc }}</b>
         </div>
         <div class="game-board">
-          <div class="meter" :class="{ flipped: s.flipped }">
+          <div
+            class="meter"
+            :title="meterTitle"
+            :class="{ flipped: s.flipped }"
+          >
             <div :style="{ height: value + '%' }"></div>
           </div>
           <Board />
@@ -454,7 +459,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', outside))
             <div class="game-board">
               <div
                 class="meter"
-                :title="'我方得分（' + team(mySide) + '） ' + desc"
+                :title="meterTitle"
                 :class="{ flipped: s.flipped }"
               >
                 <div :style="{ height: value + '%' }"></div>

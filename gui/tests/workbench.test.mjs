@@ -60,6 +60,7 @@ function setup(
     auto = true,
     background = true,
     fastHit = true,
+    windows = false,
     handleInput = null,
   } = {},
 ) {
@@ -171,6 +172,8 @@ function setup(
     addEventListener() {},
     removeEventListener() {},
     confirm: () => true,
+    chrome: windows ? { webview: {} } : undefined,
+    pywebview: { api: { request: (op, data) => native({ op, ...data }) } },
     webkit: { messageHandlers: { native: { postMessage: native } } },
   }
   const mod = { exports: {} }
@@ -241,6 +244,64 @@ test('同一局面再次分析会发起新搜索，并用新结果更新棋谱�
   await waitFor(() => studio.current.value.score?.move === 'h0g2')
   assert.equal(studio.current.value.score.cp, 42)
   assert.equal(studio.e.best, 'h0g2')
+})
+for (const linked of [false, true]) {
+  test(`Windows ${linked ? '连线' : '本地'} · 对手回合和下一轮思考期间仅局势条保留最近评分`, async (t) => {
+    const { studio, connect, push, searches, receive } = setup(t, {
+      windows: true,
+    })
+    const { e, current, meterScore, evalOf } = studio
+    if (linked) await connect()
+    else studio.toggleSearch()
+    await waitFor(() => e.progress.depth === 11)
+    studio.forceNow()
+    await waitFor(() => current.value.score?.cp === 31)
+
+    const play = linked ? push : studio.move
+    play('h2e2')
+    assert.equal(studio.skippedOpponent.value, true)
+    assert.equal(searches.length, 1)
+    assert.equal(meterScore.value?.cp, 31)
+    assert.equal(meterScore.value.previous, true)
+    assert.equal(evalOf.value, null)
+    assert.equal(current.value.score, undefined)
+
+    play('h9g7')
+    await waitFor(() => searches.length === 2 && e.progress.depth === 11)
+    assert.equal(e.phase, 'thinking')
+    assert.equal(meterScore.value?.cp, 31)
+    assert.equal(evalOf.value, null)
+    assert.equal(current.value.score, undefined)
+    assert.equal(e.pv.length, 0)
+    assert.equal(e.best, '')
+
+    const { id, task } = searches[1]
+    receive({ id, task, text: 'info depth 12 score cp 0 pv b0c2' })
+    receive({ id, task, text: 'bestmove b0c2' })
+    await waitFor(() => current.value.score?.cp === 0)
+    assert.equal(meterScore.value.cp, 0)
+    assert.equal(meterScore.value.previous, false)
+  })
+}
+test('Windows 局势条跨翻子、吃子保留评分，不跨变着、引擎或新局', (t) => {
+  const { studio } = setup(t, { windows: true, auto: false })
+  const { current, meterScore, e } = studio
+  studio.create('jieqi')
+  current.value.score = { model: e.model, cp: -240 }
+  studio.move('h2h9', 'manual', 'R', 'n')
+  assert.equal(current.value.capture, 'n')
+  assert.equal(meterScore.value.cp, -240)
+
+  current.value.score = { model: e.model, cp: 360 }
+  studio.jump(0)
+  studio.move('h0g2', 'manual', 'N')
+  assert.equal(meterScore.value.cp, -240)
+  studio.changeEngine('abj')
+  assert.equal(meterScore.value, null)
+  studio.changeEngine('jieqi')
+  assert.equal(meterScore.value.cp, -240)
+  studio.create('jieqi')
+  assert.equal(meterScore.value, null)
 })
 for (const [kind, actual, hasPonder, fastHit] of [
   ['猜中', 'h9g7', true, true],
