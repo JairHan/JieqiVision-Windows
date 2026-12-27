@@ -76,19 +76,8 @@ import {
 } from './thinking.js'
 import { createEngine } from './engine.js'
 import { depthLimitMs, isOpponentTurn, ownSideFor } from './analysisPolicy.js'
-import {
-  analysisKey,
-  clearAnalysis,
-  countAnalysis,
-  makeAnalysisEntry,
-  readAnalysis,
-  storeAnalysis,
-  usableAnalysis,
-} from './analysisLibrary.js'
 import { logicalThreads, numericSettings } from './hardware.js'
-
 import { lessons } from './lessons.js'
-import { cacheOptions, generateAnalysis, maxBatch } from './precompute.js'
 import { useLink } from './useLink.js'
 import { useLab } from './useLab.js'
 import { useSources } from './useSources.js'
@@ -96,45 +85,8 @@ import { libraryV3, chooseOpening } from './opening.js'
 import { useArchive } from './useArchive.js'
 
 export function useStudio() {
-  const prefs = reactive({
-    ...{
-      variant: 'jieqi',
-      xiangqiModel: 'pika-next',
-      jieqiModel: 'jieqi',
-      theme: 'auto',
-      surface: 'maple',
-      style: 'ink',
-      coords: true,
-      guide: true,
-      arrows: true,
-      sound: false,
-      threads: 2,
-      hash: 64,
-      mode: 'time',
-      ms: 1100,
-      depth: 16,
-      depthSeconds: 10,
-      autoDepthMs: 5000,
-      pv: 3,
-      auto: true,
-      analyzeOpponent: false,
-      analysisLibrary: false,
-      generateCount: 100,
-      reviewMs: 450,
-      reveal: 'random',
-      hz: 12,
-      reader: 'auto',
-      gap: 210,
-      clock: 0,
-      inc: 0,
-      book: false,
-      autoCollectGames: true,
-      blind: false,
-    },
-    ...loadPrefs(windows),
-  })
+  const prefs = reactive(loadPrefs(windows))
   if (!['jieqi', 'xiangqi'].includes(prefs.variant)) prefs.variant = 'jieqi'
-  Object.assign(prefs, numericSettings(prefs))
   const s = reactive({
     compact: false,
     roundPlan: null,
@@ -182,9 +134,6 @@ export function useStudio() {
     showTools: false,
     playClock: { red: 0, black: 0, active: false, paused: false },
     analysisMode: '',
-    analysisHit: false,
-    analysisCount: 0,
-    generation: null,
   })
   const pos = computed(() => stateOf(s.doc))
   const current = computed(() => s.doc.nodes[s.doc.cursor])
@@ -242,7 +191,6 @@ export function useStudio() {
     clockBase = 0,
     job = 0,
     reviewId = 0,
-    analysisWriteWarned = false,
     disposed = false
   // 这是当前工作台的状态，不随自动存档或用户偏好恢复。打谱区实际落子、跳步或明确分析才激活。
   let localReady = false
@@ -469,14 +417,12 @@ export function useStudio() {
   }
   function stopSearch(reset = true, keepResult = false) {
     clearTimeout(aiTimer)
-    stopGeneration()
     ++job
     resetPrediction()
     lastAnswer = null
     s.analysisFilter = false
     engine.cancel(reset, keepResult)
     s.analysisMode = ''
-    s.analysisHit = false
   }
   function stopReview() {
     if (!s.review) return
@@ -510,7 +456,6 @@ export function useStudio() {
       !s.editing &&
       !s.training &&
       !s.review &&
-      !s.generation?.running &&
       !s.pending &&
       !s.captureReview &&
       (!s.preview || s.preview.detached) &&
@@ -571,50 +516,7 @@ export function useStudio() {
     )
       saveScore(current.value, e.pv[0])
   }
-  function rememberAnalysis(key, modelId, variantName, answer) {
-    const entry = makeAnalysisEntry({
-      key,
-      model: modelId,
-      variant: variantName,
-      answer,
-    })
-    if (!entry) return
-    storeAnalysis(entry)
-      .then(() => countAnalysis())
-      .then((count) => {
-        s.analysisCount = count
-      })
-      .catch(() => {
-        if (analysisWriteWarned) return
-        analysisWriteWarned = true
-        notify('本地局面库写入失败，请检查浏览器存储空间', true)
-      })
-  }
-  async function refreshAnalysisCount() {
-    try {
-      s.analysisCount = await countAnalysis()
-    } catch {
-      s.analysisCount = 0
-    }
-  }
-  async function clearAnalysisCache() {
-    try {
-      await clearAnalysis()
-      s.analysisCount = 0
-      if (s.analysisHit) s.analysisMode = ''
-      s.analysisHit = false
-      notify('已清空本地局面库')
-    } catch {
-      notify('无法清空本地局面库', true)
-    }
-  }
-  function stopGeneration() {
-    const task = s.generation
-    if (!task?.running || task.cancel) return
-    task.cancel = true
-    engine.cancel(true)
-  }
-  function windowsPlan(player = false, decision = false) {
+  function windowsPlan(player, decision) {
     const settings = {
       mode: prefs.mode,
       depth: prefs.depth,
@@ -629,89 +531,7 @@ export function useStudio() {
     else if (decision) settings.finishMs = +settings.ms + 1000
     return settings
   }
-  const generationBlock = computed(() => {
-    if (link.ui.mode) return '请先停止窗口跟随或退出图片识别'
-    if (
-      s.review ||
-      s.training ||
-      s.editing ||
-      s.autoReplay ||
-      s.preview ||
-      s.ai !== 'off' ||
-      s.playClock.active
-    )
-      return '请先结束对弈、试走或复盘'
-    if (!['time', 'depth'].includes(prefs.mode))
-      return '请先在参数设置中选择限时或固定深度'
-    return ''
-  })
-  async function startGeneration() {
-    const target = Number(prefs.generateCount)
-    if (
-      !windows ||
-      s.modal !== 'generate' ||
-      generationBlock.value ||
-      s.generation?.running ||
-      !Number.isInteger(target) ||
-      target < 1 ||
-      target > maxBatch
-    )
-      return
-    const root = s.form.current ? pos.value : initial(variant.value)
-    const { id, multi } = model.value
-    const options = cacheOptions(prefs, id, windowsPlan())
-    if (!multi) options.pv = 1
-    stopSearch()
-    prefs.analysisLibrary = true
-    const task = reactive({
-      target,
-      done: 0,
-      skipped: 0,
-      failed: 0,
-      running: true,
-      cancel: false,
-      message: '',
-    })
-    s.generation = task
-    const cancelled = () =>
-      task.cancel ||
-      disposed ||
-      s.generation !== task ||
-      s.modal !== 'generate' ||
-      model.value.id !== id
-    try {
-      await generateAnalysis({
-        root,
-        model: id,
-        options,
-        task,
-        cancelled,
-        read: readAnalysis,
-        store: storeAnalysis,
-        search: engine.search,
-      })
-      task.message = cancelled()
-        ? '已停止，已生成的局面已保留'
-        : task.done === target
-          ? '生成完成'
-          : '已遍历可用局面，请尝试标准开局'
-    } catch (err) {
-      task.message =
-        err.name === 'QuotaExceededError'
-          ? '本地存储空间不足'
-          : '生成中断：' + (err.message || '请检查本地存储和引擎')
-    } finally {
-      if (!cancelled()) engine.cancel(true)
-      task.running = false
-      await refreshAnalysisCount()
-    }
-  }
-  async function runSearch(
-    force = false,
-    extra = {},
-    manual = false,
-    recompute = false,
-  ) {
+  function runSearch(force = false, extra = {}, manual = false) {
     if (!shouldAuto() || link.control.once.value || link.control.expectedMove())
       return
     if (!link.ui.mode) {
@@ -799,54 +619,6 @@ export function useStudio() {
     // 本地人机与试走视角只使用行棋者可知的暗吃。实际连线用所执一方的可见局面。
     if (s.ai !== 'off' && p.variant === 'jieqi')
       settings.engineFen = toFen(perspectiveOf(p, p.turn))
-    // 本地局面库只参与独立的分析或本地电脑对局。托管、后台预测和有限制的搜索必须取得
-    // 当前任务的真实引擎回执，否则会绕开步时限制，并使原生层无法核对落子凭据。
-    const cacheable =
-      !extra.only &&
-      !decision &&
-      !link.control.armed.value &&
-      !link.control.arming.value &&
-      !s.training &&
-      !s.review
-    const modelId = model.value.id
-    const cacheKey =
-      cacheable && prefs.analysisLibrary
-        ? analysisKey(p, modelId, cacheOptions(prefs, modelId, settings))
-        : ''
-    s.analysisHit = false
-    if (cacheKey && !recompute) {
-      let entry = null
-      try {
-        entry = usableAnalysis(await readAnalysis(cacheKey), {
-          key: cacheKey,
-          p,
-          model: modelId,
-          pv: model.value.multi ? settings.pv : 1,
-        })
-      } catch {
-        // 未开放本机存储或读取失败时，按原来的搜索方案继续。
-      }
-      if (
-        !ok() ||
-        !shouldAuto() ||
-        modelId !== model.value.id ||
-        link.control.armed.value ||
-        link.control.arming.value
-      )
-        return
-      if (entry && prefs.analysisLibrary) {
-        engine.present(p, entry)
-        s.analysisMode = '本地局面库'
-        s.analysisHit = true
-        saveScore(node, entry.pv[0], entry.move)
-        if (player && playerAI()) {
-          aiTimer = setTimeout(() => {
-            if (ok() && playerAI() && shouldAuto()) move(entry.move, 'engine')
-          }, 135)
-        }
-        return
-      }
-    }
     settings.newGame = handId !== doc.id
     handId = doc.id
     engine.search(p, settings).then((answer) => {
@@ -860,8 +632,6 @@ export function useStudio() {
         return
       }
       if (!extra.only) remember(answer, node)
-      if (cacheKey && prefs.analysisLibrary && answer.main)
-        rememberAnalysis(cacheKey, modelId, p.variant, answer)
       if (player && playerAI() && shouldAuto()) {
         aiTimer = setTimeout(() => {
           if (ok() && playerAI() && shouldAuto()) move(answer.move, 'engine')
@@ -1121,7 +891,7 @@ export function useStudio() {
     if (result.value) return notify(result.value)
     if (link.ui.mode && !link.ui.known) return notify('请选择轮到哪方走棋')
     stoppedAt = ''
-    runSearch(true, {}, true, s.analysisHit)
+    runSearch(true, {}, true)
   }
   function forceNow() {
     if (
@@ -1910,7 +1680,6 @@ export function useStudio() {
     s.selected = -1
   }
   function closeDialog() {
-    if (s.modal === 'generate') stopGeneration()
     if (s.modal === 'series') return link.series.close(false)
     if (s.modal === 'league') lab.pause()
     const was = s.modal
@@ -1932,11 +1701,6 @@ export function useStudio() {
     if (was === 'pool' && !link.ui.mode && !s.editing) refresh()
   }
   function openDialog(name, initialTab = 'settings') {
-    if (name === 'generate') {
-      if (generationBlock.value) return notify(generationBlock.value)
-      s.form = { current: false }
-      if (!s.generation?.running) s.generation = null
-    }
     s.initialTab = initialTab
     s.showTools = false
     if (s.training && name !== 'help') return notify('请先返回复盘')
@@ -2536,14 +2300,12 @@ export function useStudio() {
     clockBase = performance.now()
     clockTimer = setInterval(tick, 250)
     link.syncReader()
-    refreshAnalysisCount()
     // 启动时只恢复棋盘，不对初始阵型或上次保留的局面发起搜索。
     engine.standby(variant.value)
   })
   onUnmounted(() => {
     disposed = true
     clearTimeout(toastTimer)
-    stopGeneration()
     clearTimeout(saveTimer)
     clearInterval(clockTimer)
     clearTimeout(aiTimer)
@@ -2647,10 +2409,6 @@ export function useStudio() {
     applySettings,
     changeBranch,
     bookAction,
-    clearAnalysisCache,
-    generationBlock,
-    startGeneration,
-    stopGeneration,
     legacy,
     compact,
     exercise,

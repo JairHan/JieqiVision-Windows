@@ -222,6 +222,26 @@ function setup(
     position: () => p,
   }
 }
+test('同一局面再次分析会发起新搜索，并用新结果更新棋谱评分', async (t) => {
+  const { studio, searches, receive } = setup(t)
+  studio.toggleSearch()
+  await waitFor(() => studio.e.pv.length > 0)
+  studio.forceNow()
+  await waitFor(() => studio.current.value.score?.move === 'h2e2')
+
+  studio.toggleSearch()
+  await waitFor(() => searches.length === 2)
+  const [first, next] = searches
+  assert.equal(next.fen, first.fen)
+  assert.notEqual(next.task, first.task)
+  assert.equal(studio.e.best, '')
+  const { id, task } = next
+  receive({ id, task, text: 'info depth 12 score cp 42 pv h0g2' })
+  receive({ id, task, text: 'bestmove h0g2' })
+  await waitFor(() => studio.current.value.score?.move === 'h0g2')
+  assert.equal(studio.current.value.score.cp, 42)
+  assert.equal(studio.e.best, 'h0g2')
+})
 for (const [kind, actual, hasPonder, fastHit] of [
   ['猜中', 'h9g7', true, true],
   ['猜错', 'b9c7', true, true],

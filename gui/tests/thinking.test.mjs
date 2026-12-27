@@ -305,19 +305,32 @@ test('T48、T50 迁移保留偏好与旧版存档，诊断不含屏幕或凭据'
   const store = new Map([
     [
       'jq2:prefs',
-      JSON.stringify({ variant: 'jieqi', mode: 'time', ms: 1700, auto: false }),
+      JSON.stringify({
+        variant: 'jieqi',
+        mode: 'time',
+        ms: 1700,
+        auto: false,
+        book: true,
+        obsolete: true,
+      }),
     ],
   ])
   globalThis.localStorage = {
     getItem: (k) => store.get(k),
     setItem: (k, v) => store.set(k, v),
   }
+  const win = loadPrefs(true)
+  assert.equal(win.mode, 'time')
+  assert.equal(win.book, true)
+  assert.equal(win.obsolete, undefined)
   const settings = loadPrefs()
   assert.equal(settings.mode, 'exact')
   assert.equal(settings.ms, 1700)
+  assert.equal(settings.auto, false)
+  assert.equal(settings.obsolete, undefined)
   savePrefs({ ...settings, ms: 1200, armed: true })
   assert.equal(loadPrefs().ms, 1200)
-  assert.equal(loadPrefs().armed, undefined)
+  assert.equal(JSON.parse(store.get('jq2:workspace-v3')).prefs.armed, undefined)
   assert.equal(JSON.parse(store.get('jq2:prefs')).ms, 1700)
   const journal = createJournal()
   journal.record({ doc: '本人姓名', engine: 'pika', fen: toFen(p) }, '落子', {

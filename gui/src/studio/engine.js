@@ -393,33 +393,6 @@ export function createEngine(native, prefs, events = {}) {
     }
     finishTimer = setTimeout(fire, Math.max(0, Math.ceil(end - now())))
   }
-  // 本地局面库命中时直接发布一个完整结果，不发送 position / go。
-  // 缓存只用于展示，既不创建走棋凭据也不改变引擎正在握手的状态。
-  function present(p, result) {
-    if (
-      closed ||
-      !result?.move ||
-      !Array.isArray(result.pv) ||
-      !result.pv.length
-    )
-      return
-    cancel(true)
-    if (active || stopping) {
-      retire()
-      active = null
-      ++gen
-    }
-    ui.phase = 'ready'
-    ui.stage = 'cached'
-    ui.fen = toFen(p)
-    ui.best = result.move
-    ui.pv = result.pv
-    ui.detail = ''
-    ui.elapsedMs = 0
-    ui.goal = 0
-    Object.assign(ui.progress, { depth: 0, nodes: 0, time: 0, nps: 0 })
-    log('★ 本地局面库命中 ' + result.move)
-  }
   function pump() {
     if (!queued || active || closed) return
     if (
@@ -913,7 +886,6 @@ export function createEngine(native, prefs, events = {}) {
     search,
     cancel,
     finishNow,
-    present,
     close,
     clearResult,
     promote,

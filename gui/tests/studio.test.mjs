@@ -31,11 +31,6 @@ import {
   ownSideFor,
   shouldSkipOpponentSearch,
 } from '../src/studio/analysisPolicy.js'
-import {
-  analysisKey,
-  makeAnalysisEntry,
-  usableAnalysis,
-} from '../src/studio/analysisLibrary.js'
 import { lessons } from '../src/studio/lessons.js'
 import {
   readText,
@@ -733,7 +728,7 @@ test('长搜仅在节点增加时续期，停止后进度消息不能覆盖停�
   }
 })
 
-test('固定深度和连线限时取较短的有效值，局面库区分深度和限时', () => {
+test('固定深度和连线限时取较短的有效值', () => {
   const prefs = { depthSeconds: 10, autoDepthMs: 3000 }
   assert.equal(depthLimitMs(prefs), 10000)
   assert.equal(depthLimitMs(prefs, true), 3000)
@@ -746,11 +741,6 @@ test('固定深度和连线限时取较短的有效值，局面库区分深度�
   assert.equal(depthLimitMs(prefs, true), 0)
   prefs.autoDepthMs = 3000
   assert.equal(depthLimitMs(prefs, true), 3000)
-  const key = (depth, finishMs) =>
-    analysisKey(initial(), 'jieqi', { mode: 'depth', depth, finishMs })
-  assert.notEqual(key(80, 0), key(80, 1000))
-  assert.notEqual(key(80, 2000), key(80, 1000))
-  assert.notEqual(key(80, 1000), key(81, 1000))
 })
 
 test('普通分析先到深度就返回，旧的超时回调不能停止下一手', async (t) => {
@@ -918,140 +908,6 @@ test('自动分析按我方回合与电脑出招需求决定是否跳过对手',
     }),
     true,
   )
-})
-
-test('本地局面库只复用同引擎、同搜索限制的完全相同局面', () => {
-  const p = normal()
-  const answer = {
-    move: 'h2e2',
-    pv: [
-      {
-        rank: 1,
-        cp: 30,
-        mate: false,
-        pv: ['h2e2', 'h9g7'],
-        depth: 12,
-        nodes: 1000,
-        time: 500,
-        nps: 2000,
-        bound: false,
-        label: '红优 30',
-      },
-      {
-        rank: 2,
-        cp: 10,
-        mate: false,
-        pv: ['h0g2', 'h9g7'],
-        depth: 12,
-        nodes: 1000,
-        time: 500,
-        nps: 2000,
-        bound: false,
-        label: '红优 10',
-      },
-    ],
-  }
-  const options = { mode: 'time', ms: 1100, depth: 16 }
-  const key = analysisKey(p, 'pika-next', options)
-  const entry = makeAnalysisEntry({
-    key,
-    model: 'pika-next',
-    variant: 'xiangqi',
-    answer,
-  })
-  assert(entry)
-  const hit = usableAnalysis(entry, {
-    key,
-    model: 'pika-next',
-    p,
-    pv: 2,
-  })
-  assert.equal(hit.move, 'h2e2')
-  assert.equal(hit.pv.length, 2)
-  assert.equal(hit.pv[0].pv[0], 'h2e2')
-  // 内存和线程改变后不能拿旧设置的缓存代替一次新分析。
-  assert.notEqual(
-    analysisKey(p, 'pika-next', { ...options, resources: [3, 137, {}] }),
-    analysisKey(p, 'pika-next', { ...options, resources: [9, 768, {}] }),
-  )
-  const malformed = {
-    ...entry,
-    pv: [entry.pv[0], { ...entry.pv[1], pv: ['a9a9'] }],
-  }
-  assert.equal(
-    usableAnalysis(malformed, { key, model: 'pika-next', p, pv: 2 }),
-    null,
-  )
-  assert.equal(
-    usableAnalysis(entry, { key, model: 'pika-next', p, pv: 3 }),
-    null,
-  )
-  assert.equal(usableAnalysis(entry, { key, model: 'fairy', p, pv: 1 }), null)
-  assert.equal(
-    usableAnalysis(entry, {
-      key: analysisKey(p, 'pika-next', { mode: 'time', ms: 5000 }),
-      model: 'pika-next',
-      p,
-      pv: 1,
-    }),
-    null,
-  )
-  assert.notEqual(analysisKey(p, 'pika-next', { mode: 'time', ms: 5000 }), key)
-  assert.notEqual(
-    analysisKey(p, 'pika-next', { mode: 'depth', depth: 18 }),
-    key,
-  )
-  assert.notEqual(analysisKey(p, 'pika', options), key)
-  assert.notEqual(analysisKey(advance(p, 'h2e2'), 'pika-next', options), key)
-  assert.notEqual(
-    analysisKey(p, 'pika-next', {
-      ...options,
-      engineFen: '4k4/9/9/9/9/9/9/9/9/4K4 w - -',
-    }),
-    key,
-  )
-  // 步数和回合计数不影响同一局面的命中。
-  assert.equal(
-    analysisKey({ ...p, half: 12, full: 30 }, 'pika-next', options),
-    key,
-  )
-  assert.equal(
-    makeAnalysisEntry({
-      key,
-      model: 'pika-next',
-      variant: 'xiangqi',
-      answer: { ...answer, move: 'a3a4' },
-    }),
-    null,
-  )
-})
-
-test('本地局面库结果可直接发布给箭头和自动走棋共用的引擎界面', () => {
-  const engine = createEngine(async () => {}, {})
-  try {
-    const p = normal()
-    const line = {
-      rank: 1,
-      cp: 33,
-      mate: false,
-      pv: ['h2e2', 'h9g7'],
-      depth: 12,
-      nodes: 1000,
-      time: 500,
-      nps: 2000,
-      bound: false,
-      label: '红优 33',
-    }
-    engine.present(p, { move: 'h2e2', pv: [line] })
-    assert.equal(engine.ui.phase, 'ready')
-    assert.equal(engine.ui.fen, toFen(p))
-    assert.equal(engine.ui.best, 'h2e2')
-    assert.equal(engine.ui.delivery, null)
-    assert.deepEqual(engine.ui.pv, [line])
-    assert(engine.ui.lines.at(-1).includes('本地局面库'))
-  } finally {
-    engine.close()
-  }
 })
 
 test('固定时间和固定深度只在 bestmove 后发布最终结果', async () => {

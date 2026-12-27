@@ -1,8 +1,27 @@
 import { reactive } from 'vue'
+import { numericSettings } from './hardware.js'
 import { loadValue, saveValue } from './library.js'
 import { timePlan } from './thinking.js'
 
 export const defaults = {
+  variant: 'jieqi',
+  xiangqiModel: 'pika-next',
+  jieqiModel: 'jieqi',
+  theme: 'auto',
+  surface: 'maple',
+  style: 'ink',
+  coords: true,
+  guide: true,
+  arrows: true,
+  hints: false,
+  sound: false,
+  auto: true,
+  analyzeOpponent: false,
+  reveal: 'random',
+  reader: 'auto',
+  book: false,
+  autoCollectGames: true,
+  blind: false,
   autoPool: true,
   cloudService: 'https',
   cloudURL: '',
@@ -12,14 +31,9 @@ export const defaults = {
   layout: 'analysis',
   scale: 100,
   mode: 'exact',
-  minMs: 0,
-  aiMs: 1000,
-  earlyMs: 1000,
-  endMs: 2000,
   plans: [],
   background: true,
   fastHit: true,
-  backgroundThreads: 1,
   myOnly: false,
   tuning: {},
   replyArrow: true,
@@ -43,31 +57,35 @@ export const defaults = {
   mirrorBook: false,
   diagnostic: true,
 }
+// 只恢复当前工作台支持的偏好，避免把旧版已废弃的开关写回设置。
+function restorePrefs(saved) {
+  const prefs = { ...defaults, ...numericSettings(saved) }
+  for (const key of Object.keys(defaults))
+    if (Object.hasOwn(saved, key)) prefs[key] = saved[key]
+  return prefs
+}
 // 仅迁移用户设置。不从旧版本持久化值恢复走棋、续盘或悬浮控制，失败时仍可直接运行旧版。
 export function loadPrefs(win = false) {
   const prior = loadValue('prefs', {})
   if (win)
     return {
-      ...defaults,
-      ...prior,
+      ...restorePrefs(prior),
       mode: prior.mode || 'time',
       background: false,
     }
   const config = loadValue('workspace-v3', null)
   if (config?.version === 3 && config.prefs?.variant)
-    return { ...defaults, ...config.prefs }
-  const next = {
-    ...defaults,
-    ...prior,
-    ...timePlan({ ...prior, mode: prior.mode === 'depth' ? 'depth' : 'exact' }),
-  }
+    return restorePrefs(config.prefs)
   if (Object.keys(prior).length && !loadValue('backup:2.1.3', null))
     saveValue('backup:2.1.3', {
       prefs: prior,
       profiles: loadValue('profiles', []),
       date: Date.now(),
     })
-  return next
+  return restorePrefs({
+    ...prior,
+    ...timePlan({ ...prior, mode: prior.mode === 'depth' ? 'depth' : 'exact' }),
+  })
 }
 export function savePrefs(prefs, win = false) {
   if (win) return saveValue('prefs', prefs)
