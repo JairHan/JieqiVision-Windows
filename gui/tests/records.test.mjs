@@ -25,6 +25,7 @@ import {
   correctDark,
   recordText,
   perspectiveOf,
+  scoreSeries,
   takeEvaluation,
   chooseEvaluation,
   recordSummary,
@@ -110,6 +111,34 @@ test('T43 在新谱校正实际翻子和暗吃，重放后继不改原谱，冲�
   assert.equal(JSON.stringify(doc), old)
   assert.throws(() => correctDark(doc, 1, 'p', 'r'))
   assert.equal(JSON.stringify(doc), old)
+})
+test('局势曲线按原步号连接单方评分，不给跳过的对手回合补分', () => {
+  const doc = readText('h2e2 h9g7 h0g2 b9c7')
+  for (const i of [0, 2, 4]) doc.nodes[i].score = { cp: i * 10, model: 'pika' }
+  const saved = readDocument(doc)
+  const points = scoreSeries(saved)
+  assert.deepEqual(
+    points.map((pt) => [pt.i, pt.connected]),
+    [
+      [0, false],
+      [2, true],
+      [4, true],
+    ],
+  )
+  assert.equal(saved.nodes[1].score, undefined)
+  assert.equal(grade(saved.nodes[1], saved.nodes[2]), null)
+})
+test('局势曲线不跨引擎或缺步连线，之后的同引擎评分可继续连接', () => {
+  const doc = readText('h2e2 h9g7 h0g2 b9c7')
+  doc.nodes[0].score = { cp: 10, model: 'pika' }
+  for (const i of [2, 3, 4]) doc.nodes[i].score = { cp: -20, model: 'fairy' }
+  const links = () => scoreSeries(doc).map((pt) => pt.connected)
+  assert.deepEqual(links(), [false, false, true, true])
+  doc.nodes[0].score.model = 'fairy'
+  assert.deepEqual(links(), [false, true, true, true])
+  delete doc.nodes[1].move
+  doc.nodes[1].source = 'gap'
+  assert.deepEqual(links(), [false, false, true, true])
 })
 test('T45 分数曲线不误评跨引擎或随机翻子，保留重评记录，删枝时撤掉过时索引', () => {
   const doc = readText('h2e2 h9g7')

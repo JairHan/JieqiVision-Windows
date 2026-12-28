@@ -167,6 +167,20 @@ def check(host):
         wait(lambda: not board_state()["running"])
         print("Meter held across opponent and search:", meter, "->", board_state()["meter"], flush=True)
 
+        # 第 3 步轮到对手，未分析。复盘曲线应从第 2 步连到第 4 步，不补点或压缩横轴。
+        w.run_js("""[...document.querySelectorAll('.tabs button')].find(el => el.innerText.trim() === '复盘').click()""")
+        wait(lambda: w.evaluate_js("!!document.querySelector('.chart svg')"))
+        chart = json.loads(w.evaluate_js("""(() => {
+          const svg = document.querySelector('.chart svg')
+          const path = svg.querySelector('path[fill=none]').getAttribute('d')
+          return JSON.stringify({
+            x: [...svg.querySelectorAll('circle')].map(point => point.cx.baseVal.value),
+            commands: path.replace(/[^ML]/g, '')
+          })
+        })()"""))
+        assert chart == {"x": [10, 85, 160, 310], "commands": "MLLL"}, chart
+        print("Review curve connects scored positions only:", chart, flush=True)
+
         frame = host.scan(fixture(), REGION)
         w.run_js("window.onScanStatus({state:'image',label:'test',session:1})")
         w.run_js("window.onScanBoxes(" + json.dumps(frame) + ")")

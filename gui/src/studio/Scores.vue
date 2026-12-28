@@ -3,7 +3,7 @@ import NumberField from './NumberField.vue'
 import { computed, ref, inject, watch, nextTick, onMounted } from 'vue'
 import CloudBook from './CloudBook.vue'
 import { windows } from '../native'
-import { darkEvent, labelEvent } from './records.js'
+import { darkEvent, labelEvent, scoreSeries } from './records.js'
 import { notation, team } from './position.js'
 import { grade, stateOf } from './notation.js'
 import { lessons } from './lessons.js'
@@ -64,34 +64,16 @@ const swings = computed(() =>
     .sort((a, b) => b.loss - a.loss),
 )
 const graph = computed(() => {
-  const pts = [],
-    ids = line.value
-  for (let i = 0; i < ids.length; i++) {
-    const sc = s.doc.nodes[ids[i]].score
-    if (sc)
-      pts.push({
-        id: ids[i],
-        i,
-        x: 10 + (300 * i) / Math.max(1, ids.length - 1),
-        y: 67 - Math.tanh(myScore(sc) / 630) * 56,
-        score: sc,
-      })
-  }
-  return pts
+  const ids = line.value
+  return scoreSeries(s.doc, ids).map((pt) => ({
+    ...pt,
+    x: 10 + (300 * pt.i) / Math.max(1, ids.length - 1),
+    y: 67 - Math.tanh(myScore(pt.score) / 630) * 56,
+  }))
 })
 const graphPath = computed(() =>
   graph.value
-    .map(
-      (a, i, arr) =>
-        (i &&
-        arr[i - 1].i === a.i - 1 &&
-        arr[i - 1].score.model === a.score.model
-          ? 'L'
-          : 'M') +
-        a.x +
-        ' ' +
-        a.y,
-    )
+    .map((pt) => `${pt.connected ? 'L' : 'M'}${pt.x} ${pt.y}`)
     .join(' '),
 )
 function selectGraph(e) {

@@ -227,6 +227,25 @@ export function labelEvent(doc, index, viewer = 'full') {
   }
   return e.join('，')
 }
+// 只分析一方时，连续的评分点之间还有未评分的着法。保留原步号，
+// 按棋谱而非当前分析开关连线；缺步、改局和更换引擎时另起一段。
+export function scoreSeries(doc, ids = lineOf(doc)) {
+  const points = []
+  let previous = null
+  for (const [i, id] of ids.entries()) {
+    const { move, score } = doc.nodes[id]
+    if (!move) previous = null
+    if (!score) continue
+    points.push({
+      id,
+      i,
+      score,
+      connected: previous !== null && previous.model === score.model,
+    })
+    previous = score
+  }
+  return points
+}
 export function safeScore(item) {
   if (!item || !Number.isFinite(item.cp)) return null
   return {
